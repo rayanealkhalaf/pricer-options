@@ -1,0 +1,15 @@
+.surface { position: relative; font-family: "Space Grotesk", var(--st-font, sans-serif); color: #a1a1aa; }
+canvas { display: block; width: 100%; height: 320px; cursor: grab; touch-action: pan-y; }
+canvas:active { cursor: grabbing; }
+.lecture { min-height: 1.4em; text-align: center; white-space: pre; color: #ededef; font: 500 13px "JetBrains Mono", ui-monospace, monospace; }
+.commandes { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; margin-top: 10px; }
+.commandes [role="group"] { display: flex; padding: 3px; border: 1px solid #23262b; border-radius: 11px; background: #101113; }
+button { min-height: 32px; padding: 0 11px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; transition: color 0.2s, background 0.2s; }
+button:hover { color: #ededef; }
+button[aria-pressed="true"] { background: #c8f135; color: #08090a; font-weight: 600; }
+button:focus-visible, input:focus-visible { outline: 2px solid #c8f135; outline-offset: 2px; }
+label { display: flex; gap: 9px; align-items: center; font-size: 13px; }
+input { width: 110px; accent-color: #c8f135; cursor: pointer; }
+output { min-width: 3.4em; color: #ededef; font-family: "JetBrains Mono", ui-monospace, monospace; }
+@media (max-width: 600px) { canvas { height: 230px; } button { min-height: 40px; padding: 0 10px; } }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

@@ -25,6 +25,10 @@ backgroundColor = "#0B0C0E"
 secondaryBackgroundColor = "#16181B"
 borderColor = "#1C1E22"
 
+# « Réinitialiser » réécrit la valeur des champs : comportement voulu.
+[global]
+disableWidgetStateDuplicationWarning = true
+
 [client]
 toolbarMode = "minimal"
 

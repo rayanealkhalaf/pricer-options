@@ -395,3 +395,49 @@ def mc_barriere(
         for code in TYPES_BARRIERE:
             diagnostics[f"bgk_{code}"] = prix_barriere(S, K, h_bgk, r, q, vol, T, code)
     return ResultatsMC(estimations, references, diagnostics, gen.graine_utilisee)
+
+
+def convergence_discrete(
+    S: float,
+    K: float,
+    H: float,
+    r: float,
+    q: float,
+    vol: float,
+    T: float,
+    type_barriere: str = "DOC",
+    pas: tuple[int, ...] = (4, 12, 36, 84, 252),
+    n_sim: int = 10_000,
+    graine: int | None = 42,
+    generateur: Methode = "pcg64",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Prix et SE d'une barrière discrète pour plusieurs nombres de dates.
+
+    Une seule simulation sert à tous les points : chaque grille est une
+    sous-grille de la plus fine (tous les ``pas`` divisent le dernier). Les
+    points partagent leurs tirages, donc leurs écarts sont peu bruités.
+    """
+    valider_marche(S, K, r, q, vol, T)
+    H = valider_barriere(H)
+    t = analyser_type(type_barriere)
+    fin = pas[-1]
+    if any(fin % m for m in pas):
+        raise ValueError("Chaque nombre de pas doit diviser le plus grand.")
+    n = valider_entier(n_sim, 1_000, 100_000, "Le nombre de simulations")
+    z = creer_generateur(graine, generateur).normales((n, fin))
+    dt = T / fin
+    dates = np.arange(1, fin + 1) * dt
+    bruit = vol * math.sqrt(dt) * np.cumsum(z, axis=1)
+    derive = math.log(S) + (r - q - 0.5 * vol * vol) * dates
+    phi = 1.0 if t.call else -1.0
+    somme = np.zeros((len(pas), n))
+    for y in (derive + bruit, derive - bruit):
+        payoff = np.maximum(phi * (np.exp(y[:, -1]) - K), 0.0) * math.exp(-r * T)
+        franchi = y <= math.log(H) if t.basse else y >= math.log(H)
+        for i, m in enumerate(pas):
+            touche = franchi[:, fin // m - 1 :: fin // m].any(axis=1)
+            if S == H or (S < H if t.basse else S > H):
+                touche[:] = True  # déjà touchée à l'origine
+            somme[i] += payoff * (~touche if t.sortante else touche)
+    estimations = [estimer(0.5 * ligne) for ligne in somme]
+    return np.array([e.prix for e in estimations]), np.array([e.se for e in estimations])

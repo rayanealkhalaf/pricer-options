@@ -6,6 +6,7 @@ from pricer.barrier import (
     TYPES_BARRIERE,
     analyser_type,
     barriere_ajustee_bgk,
+    convergence_discrete,
     mc_barriere,
     parites_barriere,
     prix_barriere,
@@ -133,3 +134,22 @@ def test_validations():
         prix_barriere(100, 100, 0, 0.05, 0.02, 0.25, 1)
     with pytest.raises(ValueError, match="0 \\(continue\\) ou 1"):
         mc_barriere(**BARR, surveillance=2)
+
+
+def test_convergence_discrete_egale_le_monte_carlo():
+    """Les sous-grilles d'une simulation donnent les prix de simulations dédiées."""
+    marche = (100, 100, 90, 0.05, 0.02, 0.25, 1.0)
+    prix, se = convergence_discrete(*marche, "DOC", pas=(4, 12), n_sim=20_000)
+    for m, p, s in zip((4, 12), prix, se, strict=True):
+        ref = mc_barriere(*marche, n_pas=m, surveillance="discrete", n_sim=50_000, graine=9)
+        ecart = p - ref.estimations["DOC"]["discrete"].prix
+        assert abs(ecart) < 4 * (s**2 + ref.estimations["DOC"]["discrete"].se ** 2) ** 0.5
+
+
+def test_pont_brownien_exact_avec_un_seul_pas():
+    """Un pas suffit en surveillance continue, avec une variance plus faible que 252 pas."""
+    marche = (100, 100, 90, 0.05, 0.02, 0.25, 1.0)
+    un = mc_barriere(*marche, n_pas=1, n_sim=200_000, graine=4).estimations["DIC"]["continue"]
+    fin = mc_barriere(*marche, n_pas=52, n_sim=20_000, graine=4).estimations["DIC"]["continue"]
+    assert abs(un.z_score(prix_barriere(*marche, "DIC"))) < 4
+    assert un.se * 200_000**0.5 < fin.se * 20_000**0.5

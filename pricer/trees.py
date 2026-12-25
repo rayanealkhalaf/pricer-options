@@ -40,7 +40,14 @@ class PrixArbre:
 
 
 def arbre_crr(
-    S: float, K: float, r: float, q: float, vol: float, T: float, n_pas: int = 1_000
+    S: float,
+    K: float,
+    r: float,
+    q: float,
+    vol: float,
+    T: float,
+    n_pas: int = 1_000,
+    n_dates: int | None = None,
 ) -> PrixArbre:
     """Prix européens et américains par l'arbre CRR.
 
@@ -61,9 +68,16 @@ def arbre_crr(
 
     Args:
         n_pas: nombre de pas de temps (50 à 5 000).
+        n_dates: si précisé, l'exercice n'est permis qu'à ces dates équiréparties
+            (option bermudéenne) ; ``n_pas`` est arrondi au multiple supérieur.
     """
     valider_marche(S, K, r, q, vol, T)
     n = valider_entier(n_pas, PAS_MIN, PAS_MAX, "Le nombre de pas de l'arbre")
+    intervalle = 1  # nombre de pas entre deux dates d'exercice
+    if n_dates is not None:
+        n_dates = valider_entier(n_dates, 1, PAS_MAX, "Le nombre de dates d'exercice")
+        intervalle = math.ceil(n / n_dates)
+        n = intervalle * n_dates
     valider_arbre(S, r, q, vol, T, n)
 
     dt = T / n
@@ -84,8 +98,11 @@ def arbre_crr(
         s_i = s_pow[n - i : n + i + 1 : 2]  # S·u^{2j−i}, j = 0..i
         v_ec = pu * v_ec[1:] + pd * v_ec[:-1]
         v_ep = pu * v_ep[1:] + pd * v_ep[:-1]
-        v_ac = np.maximum(pu * v_ac[1:] + pd * v_ac[:-1], s_i - K)
-        v_ap = np.maximum(pu * v_ap[1:] + pd * v_ap[:-1], K - s_i)
+        v_ac = pu * v_ac[1:] + pd * v_ac[:-1]
+        v_ap = pu * v_ap[1:] + pd * v_ap[:-1]
+        if i % intervalle == 0:
+            v_ac = np.maximum(v_ac, s_i - K)
+            v_ap = np.maximum(v_ap, K - s_i)
 
     return PrixArbre(float(v_ec[0]), float(v_ep[0]), float(v_ac[0]), float(v_ap[0]))
 
@@ -112,7 +129,14 @@ class ResultatAmericaine:
 
 
 def americaine_crr_controle(
-    S: float, K: float, r: float, q: float, vol: float, T: float, n_pas: int = 1_000
+    S: float,
+    K: float,
+    r: float,
+    q: float,
+    vol: float,
+    T: float,
+    n_pas: int = 1_000,
+    n_dates: int | None = None,
 ) -> ResultatAmericaine:
     """Prix américain corrigé par variable de contrôle (« valeur de référence »).
 
@@ -123,8 +147,11 @@ def americaine_crr_controle(
     l'européenne, l'erreur est connue exactement grâce à BSM : on la retranche
     du prix américain. La convergence est nettement plus rapide et moins
     oscillante qu'avec l'arbre seul (Hull & White, 1988).
+
+    Avec ``n_dates``, l'option est bermudéenne : c'est la bonne référence pour
+    Longstaff-Schwartz, qui n'exerce lui aussi qu'à des dates discrètes.
     """
-    arbre = arbre_crr(S, K, r, q, vol, T, n_pas)
+    arbre = arbre_crr(S, K, r, q, vol, T, n_pas, n_dates)
     bsm_call = prix_bsm(S, K, r, q, vol, T, "call")
     bsm_put = prix_bsm(S, K, r, q, vol, T, "put")
     return ResultatAmericaine(

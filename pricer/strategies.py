@@ -519,6 +519,28 @@ def profils(
     }
 
 
+def carte_pnl(
+    jambes: list[Jambe],
+    S: float,
+    r: float,
+    q: float,
+    vol: float,
+    jours: float,
+    spots: np.ndarray,
+    vols: np.ndarray,
+    jours_ecoules: float = 0,
+) -> np.ndarray:
+    """P&L de la position pour chaque couple (volatilité, spot), après réévaluation BSM.
+
+    C'est la matrice de scénarios d'un desk : une ligne par volatilité, une
+    colonne par spot.
+    """
+    actives = _valider_position(jambes, S, r, q, vol, jours)
+    cout = analyser_position(jambes, S, r, q, vol, jours).cout_net
+    restant = max(jours - jours_ecoules, 0.0) / JOURS_PAR_AN
+    return np.array([valeur_position(actives, spots, r, q, v, restant) - cout for v in vols])
+
+
 def tableau_comparatif(
     S: float,
     r: float,

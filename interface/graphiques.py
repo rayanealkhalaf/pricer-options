@@ -12,6 +12,11 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
+from altair.utils import schemapi
+
+# Altair valide chaque objet dès sa création, puis le graphique entier : la seconde
+# vérification suffit, et le premier affichage est presque deux fois plus rapide.
+schemapi.disable_debug_mode()
 
 PRIMAIRE = "#C8F135"
 CYAN = "#7DD3FC"
@@ -47,7 +52,6 @@ def _theme() -> alt.theme.ThemeConfig:
     return {
         "config": {
             "background": "transparent",
-            "padding": {"left": 10, "right": 16, "top": 12, "bottom": 6},
             "autosize": {"type": "fit", "contains": "padding"},
             "font": "Space Grotesk, sans-serif",
             "view": {"stroke": None},
@@ -75,7 +79,9 @@ def _theme() -> alt.theme.ThemeConfig:
 
 
 def afficher(graphique: alt.TopLevelMixin) -> None:
-    st.altair_chart(graphique, width="stretch", theme=None)
+    # Streamlit ignore la marge du thème : elle doit être portée par le graphique.
+    marges = {"left": 10, "right": 18, "top": 14, "bottom": 10}
+    st.altair_chart(graphique.properties(padding=marges), width="stretch", theme=None)
 
 
 def _echelle(log: bool) -> alt.Scale:
@@ -83,10 +89,10 @@ def _echelle(log: bool) -> alt.Scale:
 
 
 def _axe(log: bool, compact: bool = True) -> alt.Axis:
-    """Axe log : 1k, 10k… (effectifs) ou 1e-3 (petites valeurs), sans chevauchement."""
+    """Axe log : 1k, 10k… (effectifs) ou 0.001 (petites valeurs), sans chevauchement."""
     if not log:
         return alt.Axis()
-    return alt.Axis(format="~s" if compact else ".0e", labelOverlap="greedy")
+    return alt.Axis(format="~s" if compact else "~g", labelOverlap="greedy")
 
 
 def regle_h(valeur: float, couleur: str = DISCRET, tirets: Sequence[int] = (4, 4)) -> alt.Chart:
@@ -118,6 +124,7 @@ def courbes(
     log_y: bool = False,
     points: bool = False,
     escalier: Sequence[str] = (),
+    nuages: Sequence[str] = (),
     bandes: dict[str, tuple[Sequence[float], Sequence[float], Sequence[float]]] | None = None,
     barres: dict[str, tuple[Sequence[float], Sequence[float], Sequence[float]]] | None = None,
     couches: Sequence[alt.Chart] = (),
@@ -128,6 +135,7 @@ def courbes(
 
     ``bandes`` et ``barres`` : ``{nom: (x, bas, haut)}``, dessinées dans la
     couleur de la série du même nom (intervalle de confiance, barres d'erreur).
+    ``nuages`` : séries dessinées en points, sans ligne.
     """
     noms = list(series)
     df = pd.concat(
@@ -181,8 +189,16 @@ def courbes(
         alt.value([1, 0]),
     )
     # Vega-Lite n'accepte pas d'interpolation conditionnelle : un calque par type.
+    en_nuage = df["serie"].isin(list(nuages))
+    if en_nuage.any():
+        calques.append(
+            alt.Chart(df[en_nuage])
+            .mark_point(size=46, filled=True, opacity=1)
+            .encode(x=x, y=y, color=couleur)
+        )
     en_escalier = df["serie"].isin(list(escalier))
-    for filtre, interp in ((en_escalier, "step-after"), (~en_escalier, "monotone")):
+    en_ligne = ~en_escalier & ~en_nuage
+    for filtre, interp in ((en_escalier, "step-after"), (en_ligne, "monotone")):
         if not filtre.any():
             continue
         calques.append(
@@ -309,3 +325,118 @@ def faisceau(
             )
         )
     return alt.layer(*calques).properties(height=hauteur)
+
+
+def histogramme(
+    valeurs: np.ndarray, *, titre_x: str, reperes: Sequence[tuple[float, str, str]] = ()
+) -> alt.LayerChart:
+    """Distribution de ``valeurs`` ; pertes en corail, gains en citron.
+
+    ``reperes`` : ``(valeur, libellé, couleur)`` en traits verticaux.
+    """
+    bas, haut = np.quantile(valeurs, [0.002, 0.998])
+    comptes, bords = np.histogram(valeurs, bins=60, range=(bas, haut))
+    df = pd.DataFrame(
+        {
+            "x0": bords[:-1],
+            "x1": bords[1:],
+            "part": comptes / valeurs.size,
+            "zero": 0.0,
+            "signe": np.where(bords[:-1] + bords[1:] < 0, "Perte", "Gain"),
+        }
+    )
+    barres = (
+        alt.Chart(df)
+        .mark_bar(binSpacing=1)
+        .encode(
+            x=alt.X("x0:Q", title=titre_x, scale=alt.Scale(nice=False)),
+            x2="x1:Q",
+            y=alt.Y("part:Q", title="Fréquence", axis=alt.Axis(format=".0%")),
+            y2="zero:Q",
+            color=alt.Color(
+                "signe:N",
+                scale=alt.Scale(domain=["Perte", "Gain"], range=[AMBRE, PRIMAIRE]),
+                legend=alt.Legend(symbolType="square"),
+            ),
+            tooltip=[
+                alt.Tooltip("x0:Q", title="De", format=".2f"),
+                alt.Tooltip("x1:Q", title="À", format=".2f"),
+                alt.Tooltip("part:Q", title="Fréquence", format=".1%"),
+            ],
+        )
+    )
+    dfr = pd.DataFrame(reperes, columns=["x", "libelle", "couleur"])
+    base = alt.Chart(dfr).encode(x="x:Q", color=alt.Color("couleur:N", scale=None))
+    traits = base.mark_rule(strokeDash=[4, 3], strokeWidth=1.4)
+    textes = base.mark_text(align="left", dx=5, fontSize=11, fontWeight=500).encode(
+        y=alt.value(8), text="libelle:N"
+    )
+    return alt.layer(barres, traits, textes).properties(height=HAUTEUR)
+
+
+def contributions(lignes: Sequence[tuple[str, float]]) -> alt.LayerChart:
+    """Barres horizontales signées avec leur valeur (P&L expliqué)."""
+    df = pd.DataFrame(lignes, columns=["source", "valeur"])
+    y = alt.Y(
+        "source:N", sort=None, title=None, axis=alt.Axis(labelLimit=170, domain=False, ticks=False)
+    )
+    x = alt.X("valeur:Q", title="P&L (€)", scale=alt.Scale(padding=46))
+    barres = (
+        alt.Chart(df)
+        .mark_bar(cornerRadius=3, height=18)
+        .encode(
+            y=y,
+            x=x,
+            color=alt.condition("datum.valeur < 0", alt.value(AMBRE), alt.value(PRIMAIRE)),
+            tooltip=[
+                alt.Tooltip("source:N", title="Source"),
+                alt.Tooltip("valeur:Q", title="P&L", format="+.6f"),
+            ],
+        )
+    )
+    texte = {"color": TEXTE, "font": "JetBrains Mono, monospace", "fontSize": 11}
+    plus = alt.Chart(df).mark_text(align="left", dx=6, **texte).transform_filter("datum.valeur>=0")
+    moins = (
+        alt.Chart(df).mark_text(align="right", dx=-6, **texte).transform_filter("datum.valeur<0")
+    )
+    encodage = {"y": y, "x": x, "text": alt.Text("valeur:Q", format="+.2f")}
+    return alt.layer(barres, plus.encode(**encodage), moins.encode(**encodage)).properties(
+        height=HAUTEUR
+    )
+
+
+def carte_risque(spots: np.ndarray, vols: np.ndarray, pnl: np.ndarray) -> alt.LayerChart:
+    """Carte de chaleur du P&L selon le spot (colonnes) et la volatilité (lignes)."""
+    df = pd.DataFrame(
+        {
+            "spot": np.tile(spots, vols.size),
+            "vol": np.repeat(vols * 100, spots.size),
+            "pnl": pnl.ravel(),
+        }
+    )
+    borne = float(np.abs(pnl).max()) or 1.0
+    base = alt.Chart(df).encode(
+        x=alt.X("spot:O", title="Spot", axis=alt.Axis(format=".4~g", labelAngle=0)),
+        y=alt.Y("vol:O", title="Volatilité (%)", sort="descending", axis=alt.Axis(format=".3~g")),
+        tooltip=[
+            alt.Tooltip("spot:Q", title="Spot", format=".2f"),
+            alt.Tooltip("vol:Q", title="Volatilité (%)", format=".1f"),
+            alt.Tooltip("pnl:Q", title="P&L", format="+.4f"),
+        ],
+    )
+    cases = base.mark_rect(cornerRadius=3, stroke="#101113", strokeWidth=2).encode(
+        color=alt.Color(
+            "pnl:Q",
+            scale=alt.Scale(
+                domain=[-borne, 0, borne], range=[AMBRE, "#1B1D21", PRIMAIRE], interpolate="rgb"
+            ),
+            legend=None,
+        )
+    )
+    textes = base.mark_text(font="JetBrains Mono, monospace", fontSize=11).encode(
+        text=alt.Text("pnl:Q", format="+.1f"),
+        color=alt.condition(
+            f"abs(datum.pnl) > {0.5 * borne}", alt.value("#08090A"), alt.value(TEXTE)
+        ),
+    )
+    return alt.layer(cases, textes).properties(height=HAUTEUR)

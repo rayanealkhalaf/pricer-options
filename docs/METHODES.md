@@ -161,7 +161,7 @@ conditionnée.
 
 **Biais.** La règle d'exercice estimée est sous-optimale, ce qui donne un biais **bas**. Les
 dates d'exercice sont discrètes (option bermudéenne), ce qui donne aussi un prix inférieur à
-l'américaine. Un estimateur dual (Andersen-Broadie) fournirait une borne haute. Le LSM est
+l'américaine : la référence est donc un arbre bermudéen (section 10). Un estimateur dual (Andersen-Broadie) fournirait une borne haute. Le LSM est
 utile surtout en grande dimension (paniers, taux), là où les arbres ne passent pas.
 
 ## 6. Asiatiques (`asian.py`)
@@ -275,7 +275,64 @@ transaction ni multiplicateur de contrat, et suppose des options européennes.
 Graine 0 (ou `None`) signifie graine aléatoire, comme dans l'Excel. La graine effectivement
 utilisée est renvoyée pour pouvoir reproduire le calcul.
 
-## 10. Lire un z-score
+## 10. Américaine spectrale (`spectral.py`)
+
+**Intuition.** Le put américain vaut l'européen plus une prime : les intérêts gagnés sur `K`,
+moins les dividendes perdus sur `S`, tant que le spot est sous la frontière d'exercice `B`.
+Une fois `B` connue, le prix est une simple intégrale (`τ` est la durée restante).
+
+```
+P_am = P_eu + ∫₀ᵀ [ rK e^{−ru} N(−d₂(u, S/B(T−u))) − qS e^{−qu} N(−d₁(u, S/B(T−u))) ] du
+```
+
+**Méthode.** `B` est la solution d'une équation de point fixe. Andersen, Lake et Offengenden
+(2016) la représentent par un polynôme de Tchebychev en `√τ`, après une transformation qui la
+rend très régulière. Avec 12 nœuds et quelques itérations, l'erreur médiane est de 5e-9 sur
+304 cas, et le maximum de 3e-6. Le call s'obtient par la symétrie de McDonald-Schroder :
+`C(S, K, r, q) = P(K, S, q, r)`.
+
+**Limites.** Pour `q < r ≤ 0`, la zone d'exercice a deux frontières : le code repasse alors à
+l'arbre avec variable de contrôle.
+
+**Bermudéenne.** Le LSM n'exerce qu'à `M` dates. On le compare donc à un arbre qui n'exerce
+qu'à ces mêmes dates, et non à l'américaine continue, qui vaut un peu plus.
+
+## 11. Couverture en delta (`hedging.py`)
+
+**Intuition.** Le vendeur encaisse la prime et détient `Δ` titres, ajustés à `n` dates. En
+continu, il reproduirait l'option exactement. Entre deux dates, il reste exposé au gamma.
+
+```
+E[P&L] ≈ V(σ implicite) − V(σ réalisée) − frais
+écart-type ≈ √(π/4) · Vega · σ / √n     (Derman-Kamal ; Vega pour une variation de 1,00 de σ)
+```
+
+La formule de l'écart-type vaut à la monnaie, quand les volatilités implicite et réalisée sont
+égales. Couvrir plus souvent réduit le risque mais augmente les frais : c'est l'arbitrage que
+montre l'onglet.
+
+**Limites.** Pas de sauts, volatilité réalisée constante, frais proportionnels.
+
+## 12. Smile de volatilité (`smile.py`)
+
+**Formule SVI** (Gatheral), avec `k = ln(K/F)` et `w = σ²T` :
+
+```
+w(k) = a + b [ρ(k − m) + √((k − m)² + s²)]
+```
+
+**Calibration.** À `m` et `s` fixés, le problème est linéaire dans les autres paramètres : il ne
+reste que deux inconnues à optimiser.
+
+**Arbitrage.** La densité implicite `e^{rT} ∂²C/∂K²` (Breeden-Litzenberger) doit être positive,
+ce qui revient à `g(k) ≥ 0` (Durrleman).
+
+**Digitale.** Elle vaut `−dC/dK`. Avec un smile, un terme s'ajoute au prix de Black-Scholes :
+`e^{−rT} N(d₂) − Vega · dσ/dK`. Un skew négatif augmente donc le prix du call digital.
+
+**Limites.** Une seule maturité, donc pas de contrôle d'arbitrage calendaire.
+
+## 13. Lire un z-score
 
 `z = (MC − formule) / SE`. Si le moteur est sans biais, `z` suit une N(0, 1) : `|z| < 2` dans
 95 % des cas et `|z| < 3` dans 99,7 % des cas. Un `|z|` de 5 ne vient pas du hasard : il

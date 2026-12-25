@@ -22,25 +22,33 @@ fidèlement (voir [docs/ANALYSE_EXCEL.md](docs/ANALYSE_EXCEL.md)).
 
 ## Points clés
 
-- **Exactitude** : les formules fermées reproduisent l'Excel à 1e-6 près. Sur le cas test de
-  Longstaff-Schwartz (2001), S=36, K=40, le put américain vaut 4,4865 en CRR + contrôle et
-  4,48 en LSM (4,472 dans l'article).
-- **Validation statistique** : chaque Monte-Carlo affiche son z-score face à la formule
-  exacte ou au prix de référence.
-- **Réduction de variance** : pour l'asiatique, la variable de contrôle géométrique divise la
-  variance par environ 1 300.
-- **Qualité** : plus de 190 tests (pytest) et ruff, lancés par la CI sur Python 3.11 et 3.12.
-  Code typé, formules dans les docstrings.
+- **Américaines en 0,4 ms** : méthode spectrale d'Andersen-Lake-Offengenden (2016), qui retrouve
+  la prime publiée dans l'article à 1e-7 près. Un arbre de 5 000 pas prend 50 ms pour une
+  erreur de l'ordre de 1e-5 à 1e-4.
+- **Barrières continues 150 fois plus rapides** : le pont brownien est exact avec un seul pas,
+  au lieu de 252 (1,6 ms contre 243 ms pour 50 000 paires).
+- **Risque du vendeur** : P&L d'une couverture en delta discrète, avec volatilité réalisée,
+  frais, VaR et expected shortfall.
+- **Smile** : calibration SVI, test d'arbitrage, densité implicite et prix d'une digitale avec
+  skew.
+- **Validation** : chaque Monte-Carlo affiche son z-score. Sur le cas de Longstaff-Schwartz
+  (2001), S=36, K=40, 50 dates d'exercice, l'arbre bermudéen donne 4,478, comme les
+  différences finies de l'article.
+- **Qualité** : plus de 230 tests (pytest) et ruff, lancés par la CI sur Python 3.11 et 3.12.
+
+Temps mesurés sur un Mac, en médiane.
 
 ## Méthodes
 
 | Produit | Formule fermée | Méthodes numériques |
 |---|---|---|
 | **Européennes** | Black-Scholes-Merton avec dividende continu q, les 5 grecques, parité call-put, volatilité implicite (méthode de Brent) | Monte-Carlo standard, antithétique, variable de contrôle `e^{-rT}S_T` (β* estimé) |
-| **Américaines** | — (BSM sert de variable de contrôle) | Arbre de Cox-Ross-Rubinstein, correction `Am_arbre + BSM − Eu_arbre`, Longstaff-Schwartz (régression cubique) |
+| **Américaines** | — (BSM sert de variable de contrôle) | Méthode spectrale (frontière d'exercice), arbre de Cox-Ross-Rubinstein, correction `Am_arbre + BSM − Eu_arbre`, bermudéennes, Longstaff-Schwartz (régression cubique) |
 | **Asiatiques** (moyenne arithmétique discrète, strike fixe) | Asiatique géométrique exacte | Monte-Carlo standard, antithétique, contrôle par la géométrique |
 | **Barrières** (8 types, sans rebate) | Reiner-Rubinstein (surveillance continue) | Monte-Carlo avec pont brownien, surveillance discrète, correction de Broadie-Glasserman-Kou |
-| **Stratégies & grecques** | BSM par jambe, 16 stratégies + personnalisée | Points morts et gain/perte max exacts, scénario et P&L expliqué par les grecques, tableau comparatif |
+| **Stratégies & grecques** | BSM par jambe, 16 stratégies + personnalisée | Points morts et gain/perte max exacts, scénario, P&L expliqué par les grecques, carte de risque spot × volatilité |
+| **Couverture** | Écart-type en 1/√n (Derman-Kamal) | Couverture en delta simulée, frais, VaR et expected shortfall |
+| **Smile** | Densité de Breeden-Litzenberger, digitale avec skew | Calibration SVI, condition d'arbitrage papillon de Durrleman |
 | **Générateurs** | — | NumPy PCG64 (défaut), MRG32k3a + Box-Muller identique au VBA |
 
 Chaque Monte-Carlo renvoie le prix, l'erreur standard, l'IC à 95 % et le z-score face à la
@@ -55,7 +63,7 @@ sur les chemins. Les explications détaillées (intuition, formule, limites) son
 | Européenne | S=K=100, r=5 %, q=2 %, σ=20 %, T=1 | Call / Put BSM | 9,227006 / 6,330081 | 9,227006 / 6,330081 |
 | | | Parité call-put | 0 | 0 (< 1e-10) |
 | Américaine | S=K=40, r=6 %, q=0, σ=20 %, T=1 | Put CRR 1 000 pas + contrôle | 2,320083 | 2,320083 |
-| | | Put Longstaff-Schwartz (20 000 chemins, 50 dates) | 2,3107 (SE 0,012) | 2,3258 (SE 0,012), à 0,5 SE de CRR+CV |
+| | | Put Longstaff-Schwartz (20 000 chemins, 50 dates) | 2,3107 (SE 0,012) | 2,3258 (SE 0,012), à 0,9 SE de la bermudéenne CRR (2,3147) |
 | | | Call américain − call européen (q = 0) | 0 | 0 |
 | Asiatique | S=K=100, r=5 %, q=2 %, σ=20 %, T=1, 12 fixings | Géométrique exacte call / put | 5,327706 / 4,088834 | 5,327706 / 4,088834 |
 | | | Arithmétique call, contrôle (N = 50 000) | 5,519595 (SE 0,00098) | 5,521452 (SE 0,00099) |
@@ -77,16 +85,20 @@ pricer/
   bsm.py          Black-Scholes-Merton, parité call-put
   greeks.py       delta, gamma, vega (+1 pt), theta (par jour), rho (+1 pt)
   monte_carlo.py  estimateurs, Monte-Carlo européen, trajectoires, convergence
-  trees.py        arbre CRR (européen et américain), correction par variable de contrôle
+  trees.py        arbre CRR (européen, bermudéen, américain), variable de contrôle
+  spectral.py     américaine par la méthode spectrale d'Andersen-Lake-Offengenden
+  american.py     prix américain de référence : spectral, sinon arbre
   lsm.py          Longstaff-Schwartz
   asian.py        asiatique géométrique exacte, Monte-Carlo arithmétique
   barrier.py      Reiner-Rubinstein, Monte-Carlo pont brownien et discret, BGK
-  strategies.py   stratégies optionnelles, grecques de position, scénario, points morts
+  strategies.py   stratégies optionnelles, grecques de position, scénario, carte de risque
+  hedging.py      couverture en delta discrète : P&L, frais, VaR
+  smile.py        calibration SVI, densité implicite, digitale
 tests/            un fichier de tests par module (pytest)
 notebooks/demo.ipynb   démonstration exécutée, avec graphiques de convergence
-app.py            application Streamlit (onglets, calculs mis en cache)
-interface/        présentation : composants, thème des graphiques (Altair)
-assets/           logo et feuille de style
+app.py            application Streamlit : barre latérale et onglet actif
+interface/        un module par onglet, composants, graphiques (Altair)
+assets/           logo, styles et surface 3D (JavaScript)
 .streamlit/       thème de l'application
 docs/             ANALYSE_EXCEL.md, METHODES.md
 ```
@@ -141,7 +153,7 @@ Exemple d'utilisation de la bibliothèque :
 
 ```python
 from pricer import (
-    americaine_crr_controle,
+    americaine_spectrale,
     mc_europeenne,
     prix_barriere,
     prix_bsm,
@@ -151,22 +163,22 @@ from pricer import (
 prix_bsm(100, 100, 0.05, 0.02, 0.20, 1.0, "call")  # 9.227006
 volatilite_implicite(9.227006, 100, 100, 0.05, 0.02, 1.0, "call")  # 0.20
 mc_europeenne(100, 100, 0.05, 0.02, 0.20, 1.0, n_sim=100_000, graine=42).z_scores()
-americaine_crr_controle(40, 40, 0.06, 0.0, 0.20, 1.0, n_pas=1000).cv_put  # 2.320083
+americaine_spectrale(40, 40, 0.06, 0.0, 0.20, 1.0, "put").prix  # 2.319574
 prix_barriere(100, 100, 90, 0.05, 0.02, 0.25, 1.0, "DOC")  # 8.138811
 ```
 
 ## Captures d'écran
 
-![Onglet Européennes](docs/img/europeennes.png)
-
-![Onglet Américaines](docs/img/americaines.png)
-
-![Onglet Barrières](docs/img/barrieres.png)
+| | |
+|---|---|
+| ![Européennes](docs/img/europeennes.png) | ![Américaines](docs/img/americaines.png) |
+| ![Barrières](docs/img/barrieres.png) | ![Stratégies](docs/img/strategies.png) |
+| ![Couverture](docs/img/couverture.png) | ![Smile](docs/img/smile.png) |
 
 ## Limites
 
-Le modèle suppose une volatilité et des taux constants (pas de smile, pas de dividendes
-discrets). Les barrières sont sans rebate, et les asiatiques sont à strike fixe. Ce projet est
+Hors onglet Smile, le modèle suppose une volatilité constante ; les taux sont constants et les
+dividendes continus. Les cotations du smile sont un exemple modifiable, pas des données de marché. Les barrières sont sans rebate, et les asiatiques sont à strike fixe. Ce projet est
 pédagogique et ne constitue pas un conseil en investissement.
 
 ## Auteur
@@ -185,10 +197,10 @@ MIT, © 2026 Rayane ALKHALAF (voir [LICENSE](LICENSE)).
 
 ## Purpose
 
-This project is an option pricer for European, American, Asian and barrier options, built
+This project is an option pricer and risk tool for European, American, Asian and barrier options, built
 in Python from my original Excel/VBA tool. It uses closed-form formulas, a binomial tree and
 Monte Carlo simulation. Every numerical engine is checked against an exact formula or a
-published reference value, with statistical tests (z-scores). The test suite (190+ tests)
+published reference value, with statistical tests (z-scores). The test suite (230+ tests)
 runs in CI on Python 3.11 and 3.12.
 
 ## Methods
@@ -199,8 +211,10 @@ runs in CI on Python 3.11 and 3.12.
   so it always converges, unlike Newton-Raphson far from the money). Monte Carlo comes in
   three versions: plain, antithetic, and with a control variate
   (discounted `S_T`, with an estimated β*).
-- **American options**: a Cox-Ross-Rubinstein tree (European and American prices from one
-  backward induction), a control-variate correction (American tree + BSM − European tree),
+- **American options**: the Andersen-Lake-Offengenden (2016) spectral method solves for the
+  exercise boundary in about 0.4 ms and matches the premium published in the paper to 1e-7.
+  It is compared with a Cox-Ross-Rubinstein tree (European and American prices from one
+  backward induction, Bermudan exercise supported), a control-variate correction (American tree + BSM − European tree),
   and Longstaff-Schwartz (cubic regression on in-the-money paths, discrete exercise dates,
   standard error computed on antithetic pairs).
 - **Asian options** (discrete arithmetic average, fixed strike): plain Monte Carlo,
@@ -208,8 +222,12 @@ runs in CI on Python 3.11 and 3.12.
   control variate reduces variance more than 1,000 times.
 - **Barrier options** (all 8 Down/Up, In/Out, Call/Put types): Reiner-Rubinstein closed forms
   (continuous monitoring, no rebate), and Monte Carlo with a Brownian-bridge correction
-  (unbiased for any time step). Discrete monitoring is also available, with the
+  (unbiased for any time step, so one step is enough: about 150 times faster than 252 steps). Discrete monitoring is also available, with the
   Broadie-Glasserman-Kou continuity correction. In + Out = vanilla parity is checked.
+- **Delta hedging**: simulated P&L of an option seller who rebalances at discrete dates, with
+  realised volatility, transaction costs, VaR and expected shortfall.
+- **Volatility smile**: SVI calibration, butterfly-arbitrage check, implied density
+  (Breeden-Litzenberger) and skew-adjusted digital price.
 - **Random numbers**: NumPy PCG64 by default, or MRG32k3a (L'Ecuyer, 1999) with Box-Muller,
   which reproduces the VBA sequence exactly (vectorised with jump-ahead).
 
@@ -239,7 +257,7 @@ streamlit run app.py
 jupyter notebook notebooks/demo.ipynb
 ```
 
-Screenshots of the European, American and barrier tabs are in the French section above
+Screenshots of the tabs are in the French section above
 (`docs/img/`).
 
 ## Author

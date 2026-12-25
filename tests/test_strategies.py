@@ -12,6 +12,7 @@ from pricer.strategies import (
     Jambe,
     analyser_position,
     bsm_vectorise,
+    carte_pnl,
     jambes_strategie,
     lecture_grecques,
     pnl_echeance,
@@ -171,3 +172,17 @@ def test_validations():
         analyser_position(STRADDLE * 3, **MARCHE)
     with pytest.raises(ValueError, match="négatif ou nul"):
         jambes_strategie("Achat condor", 100, 80)
+
+
+def test_carte_pnl_egale_le_scenario():
+    """Chaque case de la carte de risque est un P&L de scénario."""
+    marche = {"S": 100, "r": 0.05, "q": 0.0, "vol": 0.2, "jours": 100}
+    jambes = jambes_strategie("Achat stellage (straddle)")
+    carte = carte_pnl(
+        jambes, **marche, spots=np.array([90.0, 110]), vols=np.array([0.15, 0.3]), jours_ecoules=30
+    )
+    attendu = scenario_pnl(
+        jambes, **marche, jours_ecoules=30, vol_scenario=0.3, spot_scenario=90
+    ).pnl_reel
+    assert carte.shape == (2, 2)
+    assert carte[1, 0] == pytest.approx(attendu)
